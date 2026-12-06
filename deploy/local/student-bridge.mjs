@@ -7,7 +7,17 @@
 // learner's question, then the real model writes the answer from what the search returned. The agent loop,
 // the gateways and every guardrail run unchanged. The student key never leaves this process.
 import http from 'node:http';
-import { cohortCall } from '../../tools/env.mjs';
+import '../../tools/env.mjs';                       // loads the saved classroom connection into the environment
+import { cohortJson } from '../../tools/cohort-http.mjs';
+
+// The connection is read once, at start. Eval runners in the same process point COHORT_URL and
+// COHORT_ACCESS_TOKEN at the local stack, and the bridge must not follow them there.
+function classroom() {
+  const base = process.env.COHORT_URL, token = process.env.COHORT_ACCESS_TOKEN, email = process.env.COHORT_STUDENT_EMAIL;
+  if (!base || !token) throw new Error('Run `node tools/lab.mjs connect` first: the bridge uses your shared student key.');
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(email ? { 'X-Student-Email': email } : {}) };
+  return (route, payload) => cohortJson(new URL(route, base).href, { method: 'POST', headers, body: JSON.stringify(payload), redirect: 'error' });
+}
 
 const MAX_INPUT = 22000, MAX_INSTRUCTIONS = 7500, MAX_TOOL_OUTPUT = 6000;
 const NO_MORE_TOOLS = 'The tool results for this question are already included in the input below. You cannot call any more tools: answer now from them.';
@@ -35,7 +45,7 @@ export function labQuestions(questions) {
     : { type: 'noul', instructions: q.instructions }]));
 }
 
-export function studentBridge({ call = cohortCall } = {}) {
+export function studentBridge({ call = classroom() } = {}) {
   const seen = { responses: 0, generated: 0, decisions: 0 };
   const server = http.createServer(async (req, res) => {
     const send = (status, value) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
